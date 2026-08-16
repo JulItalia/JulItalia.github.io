@@ -2,21 +2,35 @@
 <html>
 <head>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
 <style>
   html, body {
     margin: 0; padding: 0; overflow: hidden;
     background: #000; touch-action: none;
     font-family: sans-serif; color: #eee;
+    height: 100dvh;
   }
-  #lienzo { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; }
+  #lienzo { position: fixed; top: 0; left: 0; width: 100vw; height: 100dvh; }
 
   #barraConexion {
     position: fixed; top: 8px; left: 8px; right: 8px; z-index: 20;
     background: rgba(0,0,0,0.65); border-radius: 8px; padding: 6px;
     display: flex; gap: 6px; align-items: center; font-size: 13px;
+    transition: opacity 0.3s;
   }
   #direccion { flex: 1; min-width: 0; }
-  #estado { position: fixed; top: 46px; left: 8px; z-index: 20; font-size: 13px; }
+  #estado {
+    position: fixed; top: 46px; left: 8px; z-index: 20; font-size: 13px;
+    background: rgba(0,0,0,0.5); padding: 2px 8px; border-radius: 6px;
+  }
+
+  #botonReabrir {
+    display: none;
+    position: fixed; top: 8px; left: 8px; z-index: 20;
+    background: rgba(0,0,0,0.5); color: #fff; border: 1px solid rgba(255,255,255,0.4);
+    border-radius: 50%; width: 32px; height: 32px; font-size: 16px;
+  }
 
   /* joystick, abajo-izquierda */
   #joystickBase {
@@ -49,6 +63,7 @@
     <button onclick="conectar()">Conectar</button>
   </div>
   <div id="estado">Sin conectar</div>
+  <button id="botonReabrir" onclick="mostrarBarraConexion()">⚙</button>
 
   <canvas id="lienzo"></canvas>
 
@@ -99,10 +114,20 @@
           miSlot = j.slot;
           miColor = j.color;
           document.getElementById("estado").textContent = "sos: " + miColor.toUpperCase();
+          ocultarBarraConexion();
         } else if (j.tipo === "estado") {
           estadoActual = j;
         }
       };
+    }
+
+    function ocultarBarraConexion() {
+      document.getElementById("barraConexion").style.display = "none";
+      document.getElementById("botonReabrir").style.display = "block";
+    }
+    function mostrarBarraConexion() {
+      document.getElementById("barraConexion").style.display = "flex";
+      document.getElementById("botonReabrir").style.display = "none";
     }
 
     function enviarInput() {
@@ -187,30 +212,37 @@
     configurarBotonClasheo("btnIzquierda", 2);
     configurarBotonClasheo("btnDerecha", 3);
 
-    // ---- dibujo (igual que la versión de escritorio) ----
+    // ---- dibujo, con letterbox (escala uniforme + centrado) ----
     function dibujar() {
       const ctx = canvas.getContext("2d");
-
-      if (imgMapa.complete && imgMapa.naturalWidth > 0) {
-        ctx.drawImage(imgMapa, 0, 0, canvas.width, canvas.height);
-      } else {
-        ctx.fillStyle = "#000";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-      }
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       if (estadoActual) {
-        const escala = canvas.width / estadoActual.anchoJuego;
+        const escala = Math.min(
+          canvas.width / estadoActual.anchoJuego,
+          canvas.height / estadoActual.altoJuego
+        );
+        const anchoEscalado = estadoActual.anchoJuego * escala;
+        const altoEscalado = estadoActual.altoJuego * escala;
+        const offsetX = (canvas.width - anchoEscalado) / 2;
+        const offsetY = (canvas.height - altoEscalado) / 2;
+
+        if (imgMapa.complete && imgMapa.naturalWidth > 0) {
+          ctx.drawImage(imgMapa, offsetX, offsetY, anchoEscalado, altoEscalado);
+        }
 
         ctx.fillStyle = "#ffc832";
         for (const f of estadoActual.comida) {
           ctx.beginPath();
-          ctx.arc(f.x * escala, f.y * escala, 4, 0, Math.PI * 2);
+          ctx.arc(f.x * escala + offsetX, f.y * escala + offsetY, 4, 0, Math.PI * 2);
           ctx.fill();
         }
 
         for (const j of estadoActual.jugadores) {
           if (!j.vivo) continue;
-          const px = j.x * escala, py = j.y * escala, r = j.radioEscarabajo * escala;
+
+          const px = j.x * escala + offsetX, py = j.y * escala + offsetY, r = j.radioEscarabajo * escala;
           const imgEscarabajo = j.escudo ? imgsEscudo[j.slot] : imgsNormales[j.slot];
 
           if (imgEscarabajo.complete && imgEscarabajo.naturalWidth > 0) {
@@ -224,7 +256,7 @@
             ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
           }
 
-          const bx = j.bolaX * escala, by = j.bolaY * escala, rb = j.radioBola * escala;
+          const bx = j.bolaX * escala + offsetX, by = j.bolaY * escala + offsetY, rb = j.radioBola * escala;
           if (imgBola.complete && imgBola.naturalWidth > 0) {
             ctx.drawImage(imgBola, bx - rb, by - rb, rb * 2, rb * 2);
           }
