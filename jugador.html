@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  body { font-family: sans-serif; background: #111; color: #eee; text-align: center; margin: 0; padding: 10px; }
+  canvas { background: #000; border: 2px solid #444; margin-top: 10px; max-width: 95vw; }
+  #estado { font-size: 18px; margin: 8px; }
+</style>
+</head>
+<body>
+  <input id="direccion" placeholder="wss://xxxx.ngrok-free.app/juego" style="width: 320px;">
+  <button onclick="conectar()">Conectar</button>
+  <p id="estado">Sin conectar</p>
+  <canvas id="lienzo" width="800" height="450"></canvas>
+
+  <script>
+    let ws;
+    let miSlot = null;
+    let miColor = null;
+    let estadoActual = null;
+
+    const teclas = { arriba:false, abajo:false, izquierda:false, derecha:false };
+    const coloresSlot = ["#00c8dc", "#dc2828", "#44ee77"]; // respaldo si una imagen no carga
+
+    // ---- imágenes ----
+    const nombresNormales = ["mik.png", "tet.png", "gum.png"];
+    const nombresEscudo   = ["mikSH.png", "tetSH.png", "gumSH.png"];
+
+    function cargarImagen(src) {
+      const img = new Image();
+      img.src = src;
+      return img;
+    }
+    const imgsNormales = nombresNormales.map(cargarImagen);
+    const imgsEscudo   = nombresEscudo.map(cargarImagen);
+    const imgBola = cargarImagen("poop.png");
+    const imgMapa = cargarImagen("map.png");
+
+    function conectar() {
+      ws = new WebSocket(document.getElementById("direccion").value);
+      ws.onopen = () => document.getElementById("estado").textContent = "conectado, esperando asignación...";
+      ws.onerror = () => document.getElementById("estado").textContent = "error de conexión";
+      ws.onclose = () => document.getElementById("estado").textContent = "desconectado";
+      ws.onmessage = (e) => {
+        const j = JSON.parse(e.data);
+        if (j.tipo === "bienvenida") {
+          miSlot = j.slot;
+          miColor = j.color;
+          document.getElementById("estado").textContent = "sos: " + miColor.toUpperCase() + " — usa las flechas";
+        } else if (j.tipo === "estado") {
+          estadoActual = j;
+        }
+      };
+    }
+
+    function enviarInput() {
+      if (!ws || ws.readyState !== 1 || miSlot === null) return;
+      ws.send(JSON.stringify({ tipo: "input", slot: miSlot, ...teclas }));
+    }
+
+    function enviarClasheo(dir) {
+      if (!ws || ws.readyState !== 1 || miSlot === null) return;
+      ws.send(JSON.stringify({ tipo: "clasheo", slot: miSlot, direccion: dir }));
+    }
+
+    document.addEventListener("keydown", (e) => {
+      const dir = teclaADireccion(e.key);
+      if (dir === -1) return;
+      e.preventDefault();
+      asignarTecla(dir, true);
+      enviarInput();
+      enviarClasheo(dir);
+    });
+    document.addEventListener("keyup", (e) => {
+      const dir = teclaADireccion(e.key);
+      if (dir === -1) return;
+      e.preventDefault();
+      asignarTecla(dir, false);
+      enviarInput();
+    });
+
+    function teclaADireccion(key) {
+      if (key === "ArrowUp") return 0;
+      if (key === "ArrowDown") return 1;
+      if (key === "ArrowLeft") return 2;
+      if (key === "ArrowRight") return 3;
+      return -1;
+    }
+    function asignarTecla(dir, valor) {
+      if (dir === 0) teclas.arriba = valor;
+      if (dir === 1) teclas.abajo = valor;
+      if (dir === 2) teclas.izquierda = valor;
+      if (dir === 3) teclas.derecha = valor;
+    }
+
+    function dibujar() {
+      const canvas = document.getElementById("lienzo");
+      const ctx = canvas.getContext("2d");
+
+      // fondo: mapa si ya cargó, si no, negro liso
+      if (imgMapa.complete && imgMapa.naturalWidth > 0) {
+        ctx.drawImage(imgMapa, 0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      if (estadoActual) {
+        const escala = canvas.width / estadoActual.anchoJuego;
+
+        ctx.fillStyle = "#ffc832";
+        for (const f of estadoActual.comida) {
+          ctx.beginPath();
+          ctx.arc(f.x * escala, f.y * escala, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // jugadores
+        for (const j of estadoActual.jugadores) {
+          if (!j.vivo) continue;
+
+          const px = j.x * escala, py = j.y * escala, r = j.radioEscarabajo * escala;
+          const imgEscarabajo = j.escudo ? imgsEscudo[j.slot] : imgsNormales[j.slot];
+
+          if (imgEscarabajo.complete && imgEscarabajo.naturalWidth > 0) {
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate((j.angulo || 0) + Math.PI / 2);
+            ctx.drawImage(imgEscarabajo, -r, -r, r * 2, r * 2);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = coloresSlot[j.slot];
+            ctx.beginPath();
+            ctx.arc(px, py, r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          const bx = j.bolaX * escala, by = j.bolaY * escala, rb = j.radioBola * escala;
+          if (imgBola.complete && imgBola.naturalWidth > 0) {
+            ctx.drawImage(imgBola, bx - rb, by - rb, rb * 2, rb * 2);
+          }
+
+          ctx.fillStyle = "#fff";
+          ctx.font = "12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(j.nombre + " (" + Math.floor(j.puntaje) + ")", px, py - r - 8);
+        }
+
+        // overlay de clasheo
+        if (estadoActual.estadoPartida === "CLASHEO" && estadoActual.clasheo) {
+          const c = estadoActual.clasheo;
+          ctx.fillStyle = "rgba(0,0,0,0.55)";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          ctx.fillStyle = "#fff";
+          ctx.font = "24px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(Math.ceil(c.timerFase) + "s", canvas.width / 2, 40);
+
+          if (miSlot === c.slotA || miSlot === c.slotB) {
+            const nombresDir = ["ARRIBA", "ABAJO", "IZQUIERDA", "DERECHA"];
+            const miTecla = (miSlot === c.slotA) ? c.teclaA : c.teclaB;
+            ctx.font = "32px sans-serif";
+            ctx.fillStyle = "#ffdc00";
+            ctx.fillText("Presiona: " + nombresDir[miTecla], canvas.width / 2, canvas.height / 2);
+          }
+
+          ctx.font = "16px sans-serif";
+          ctx.fillStyle = "#fff";
+          ctx.fillText("Fuerza A: " + Math.floor(c.fuerzaA) + "  |  Fuerza B: " + Math.floor(c.fuerzaB), canvas.width / 2, canvas.height - 20);
+        }
+      }
+
+      requestAnimationFrame(dibujar);
+    }
+    dibujar();
+  </script>
+</body>
+</html>

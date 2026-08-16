@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body {
+    margin: 0; padding: 0; overflow: hidden;
+    background: #000; touch-action: none;
+    font-family: sans-serif; color: #eee;
+  }
+  #lienzo { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; }
+
+  #barraConexion {
+    position: fixed; top: 8px; left: 8px; right: 8px; z-index: 20;
+    background: rgba(0,0,0,0.65); border-radius: 8px; padding: 6px;
+    display: flex; gap: 6px; align-items: center; font-size: 13px;
+  }
+  #direccion { flex: 1; min-width: 0; }
+  #estado { position: fixed; top: 46px; left: 8px; z-index: 20; font-size: 13px; }
+
+  /* joystick, abajo-izquierda */
+  #joystickBase {
+    position: fixed; left: 30px; bottom: 30px; width: 120px; height: 120px;
+    border-radius: 50%; background: rgba(255,255,255,0.15);
+    border: 2px solid rgba(255,255,255,0.4); z-index: 15; touch-action: none;
+  }
+  #joystickNub {
+    position: absolute; left: 35px; top: 35px; width: 50px; height: 50px;
+    border-radius: 50%; background: rgba(255,255,255,0.6); pointer-events: none;
+  }
+
+  /* botones de clasheo, abajo-derecha, en forma de diamante */
+  #botonesClasheo { position: fixed; right: 20px; bottom: 20px; width: 170px; height: 170px; z-index: 15; }
+  .botonClasheo {
+    position: absolute; width: 60px; height: 60px; border-radius: 50%;
+    background: rgba(255,255,255,0.25); border: 2px solid rgba(255,255,255,0.5);
+    color: #fff; font-size: 18px; display: flex; align-items: center; justify-content: center;
+    touch-action: none; user-select: none;
+  }
+  #btnArriba    { top: 0;    left: 55px; }
+  #btnAbajo     { bottom: 0; left: 55px; }
+  #btnIzquierda { left: 0;   top: 55px; }
+  #btnDerecha   { right: 0;  top: 55px; }
+</style>
+</head>
+<body>
+  <div id="barraConexion">
+    <input id="direccion" placeholder="wss://xxxx.ngrok-free.app/juego">
+    <button onclick="conectar()">Conectar</button>
+  </div>
+  <div id="estado">Sin conectar</div>
+
+  <canvas id="lienzo"></canvas>
+
+  <div id="joystickBase"><div id="joystickNub"></div></div>
+
+  <div id="botonesClasheo">
+    <div class="botonClasheo" id="btnArriba">▲</div>
+    <div class="botonClasheo" id="btnAbajo">▼</div>
+    <div class="botonClasheo" id="btnIzquierda">◀</div>
+    <div class="botonClasheo" id="btnDerecha">▶</div>
+  </div>
+
+  <script>
+    let ws;
+    let miSlot = null;
+    let miColor = null;
+    let estadoActual = null;
+    const teclas = { arriba:false, abajo:false, izquierda:false, derecha:false };
+    const coloresSlot = ["#00c8dc", "#dc2828", "#44ee77"];
+
+    // ---- imágenes (las mismas 8 que en la versión de escritorio) ----
+    const nombresNormales = ["mik.png", "tet.png", "gum.png"];
+    const nombresEscudo   = ["mikSH.png", "tetSH.png", "gumSH.png"];
+    function cargarImagen(src) { const img = new Image(); img.src = src; return img; }
+    const imgsNormales = nombresNormales.map(cargarImagen);
+    const imgsEscudo   = nombresEscudo.map(cargarImagen);
+    const imgBola = cargarImagen("poop.png");
+    const imgMapa = cargarImagen("map.png");
+
+    // ---- canvas a pantalla completa ----
+    const canvas = document.getElementById("lienzo");
+    function ajustarCanvas() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+    window.addEventListener("resize", ajustarCanvas);
+    ajustarCanvas();
+
+    // ---- conexión ----
+    function conectar() {
+      ws = new WebSocket(document.getElementById("direccion").value);
+      ws.onopen = () => document.getElementById("estado").textContent = "conectado, esperando asignación...";
+      ws.onerror = () => document.getElementById("estado").textContent = "error de conexión";
+      ws.onclose = () => document.getElementById("estado").textContent = "desconectado";
+      ws.onmessage = (e) => {
+        const j = JSON.parse(e.data);
+        if (j.tipo === "bienvenida") {
+          miSlot = j.slot;
+          miColor = j.color;
+          document.getElementById("estado").textContent = "sos: " + miColor.toUpperCase();
+        } else if (j.tipo === "estado") {
+          estadoActual = j;
+        }
+      };
+    }
+
+    function enviarInput() {
+      if (!ws || ws.readyState !== 1 || miSlot === null) return;
+      ws.send(JSON.stringify({ tipo: "input", slot: miSlot, ...teclas }));
+    }
+    function enviarClasheo(dir) {
+      if (!ws || ws.readyState !== 1 || miSlot === null) return;
+      ws.send(JSON.stringify({ tipo: "clasheo", slot: miSlot, direccion: dir }));
+    }
+
+    // ---- joystick táctil ----
+    const joyBase = document.getElementById("joystickBase");
+    const joyNub = document.getElementById("joystickNub");
+    const joyMaxRadio = 35;
+    let joyTouchId = null;
+    let joyCenter = { x: 0, y: 0 };
+
+    function actualizarCentroJoystick() {
+      const r = joyBase.getBoundingClientRect();
+      joyCenter = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    window.addEventListener("resize", actualizarCentroJoystick);
+    actualizarCentroJoystick();
+
+    function moverJoystick(clientX, clientY) {
+      let dx = clientX - joyCenter.x;
+      let dy = clientY - joyCenter.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > joyMaxRadio) { dx = (dx / dist) * joyMaxRadio; dy = (dy / dist) * joyMaxRadio; }
+
+      joyNub.style.left = (35 + dx) + "px";
+      joyNub.style.top = (35 + dy) + "px";
+
+      const normX = dx / joyMaxRadio, normY = dy / joyMaxRadio;
+      const deadzone = 0.3;
+      teclas.izquierda = normX < -deadzone;
+      teclas.derecha   = normX >  deadzone;
+      teclas.arriba    = normY < -deadzone;
+      teclas.abajo     = normY >  deadzone;
+      enviarInput();
+    }
+    function soltarJoystick(e) {
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+          joyTouchId = null;
+          joyNub.style.left = "35px";
+          joyNub.style.top = "35px";
+          teclas.arriba = teclas.abajo = teclas.izquierda = teclas.derecha = false;
+          enviarInput();
+        }
+      }
+    }
+    joyBase.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      joyTouchId = t.identifier;
+      moverJoystick(t.clientX, t.clientY);
+    });
+    joyBase.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) if (t.identifier === joyTouchId) moverJoystick(t.clientX, t.clientY);
+    });
+    joyBase.addEventListener("touchend", soltarJoystick);
+    joyBase.addEventListener("touchcancel", soltarJoystick);
+
+    // ---- botones de clasheo ----
+    function configurarBotonClasheo(id, dir) {
+      const btn = document.getElementById(id);
+      btn.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        enviarClasheo(dir);
+        btn.style.background = "rgba(255,255,255,0.6)";
+      });
+      btn.addEventListener("touchend", (e) => {
+        e.preventDefault();
+        btn.style.background = "rgba(255,255,255,0.25)";
+      });
+    }
+    configurarBotonClasheo("btnArriba", 0);
+    configurarBotonClasheo("btnAbajo", 1);
+    configurarBotonClasheo("btnIzquierda", 2);
+    configurarBotonClasheo("btnDerecha", 3);
+
+    // ---- dibujo (igual que la versión de escritorio) ----
+    function dibujar() {
+      const ctx = canvas.getContext("2d");
+
+      if (imgMapa.complete && imgMapa.naturalWidth > 0) {
+        ctx.drawImage(imgMapa, 0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.fillStyle = "#000";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      if (estadoActual) {
+        const escala = canvas.width / estadoActual.anchoJuego;
+
+        ctx.fillStyle = "#ffc832";
+        for (const f of estadoActual.comida) {
+          ctx.beginPath();
+          ctx.arc(f.x * escala, f.y * escala, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        for (const j of estadoActual.jugadores) {
+          if (!j.vivo) continue;
+          const px = j.x * escala, py = j.y * escala, r = j.radioEscarabajo * escala;
+          const imgEscarabajo = j.escudo ? imgsEscudo[j.slot] : imgsNormales[j.slot];
+
+          if (imgEscarabajo.complete && imgEscarabajo.naturalWidth > 0) {
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate((j.angulo || 0) + Math.PI / 2);
+            ctx.drawImage(imgEscarabajo, -r, -r, r * 2, r * 2);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = coloresSlot[j.slot];
+            ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+          }
+
+          const bx = j.bolaX * escala, by = j.bolaY * escala, rb = j.radioBola * escala;
+          if (imgBola.complete && imgBola.naturalWidth > 0) {
+            ctx.drawImage(imgBola, bx - rb, by - rb, rb * 2, rb * 2);
+          }
+
+          ctx.fillStyle = "#fff";
+          ctx.font = "12px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(j.nombre + " (" + Math.floor(j.puntaje) + ")", px, py - r - 8);
+        }
+
+        if (estadoActual.estadoPartida === "CLASHEO" && estadoActual.clasheo) {
+          const c = estadoActual.clasheo;
+          ctx.fillStyle = "rgba(0,0,0,0.55)";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          ctx.fillStyle = "#fff";
+          ctx.font = "22px sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText(Math.ceil(c.timerFase) + "s", canvas.width / 2, 40);
+
+          if (miSlot === c.slotA || miSlot === c.slotB) {
+            const nombresDir = ["ARRIBA", "ABAJO", "IZQUIERDA", "DERECHA"];
+            const miTecla = (miSlot === c.slotA) ? c.teclaA : c.teclaB;
+            ctx.font = "28px sans-serif";
+            ctx.fillStyle = "#ffdc00";
+            ctx.fillText("Presiona: " + nombresDir[miTecla], canvas.width / 2, canvas.height / 2 - 60);
+          }
+
+          ctx.font = "14px sans-serif";
+          ctx.fillStyle = "#fff";
+          ctx.fillText("Fuerza A: " + Math.floor(c.fuerzaA) + "  |  Fuerza B: " + Math.floor(c.fuerzaB), canvas.width / 2, canvas.height - 90);
+        }
+      }
+
+      requestAnimationFrame(dibujar);
+    }
+    dibujar();
+  </script>
+</body>
+</html>
